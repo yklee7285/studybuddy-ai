@@ -1,21 +1,40 @@
-# Database connection and setup
+# Database connection, tables and setup
 import os
+from datetime import datetime
 
 from dotenv import load_dotenv
-from sqlalchemy import create_engine, text
+from sqlalchemy import DateTime, Integer, String, create_engine, func, text
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
-load_dotenv()  # reads .env into environment variables
+load_dotenv()
 
 DATABASE_URL = os.environ["DATABASE_URL"]
 
-# One shared engine for the whole app; pool_pre_ping reconnects if the DB restarted
 engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+SessionLocal = sessionmaker(bind=engine)  # call SessionLocal() to talk to the DB
+
+
+class Base(DeclarativeBase):
+    """Parent class for all table models."""
+
+
+class Document(Base):
+    """One uploaded file."""
+    __tablename__ = "documents"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    filename: Mapped[str] = mapped_column(String(255))
+    num_chunks: Mapped[int] = mapped_column(Integer, default=0)
+    uploaded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
 
 
 def init_db():
-    """Enable the pgvector extension (safe to run every startup)."""
+    """Enable pgvector and create any missing tables."""
     with engine.begin() as conn:
         conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+    Base.metadata.create_all(engine)
 
 
 def get_pgvector_version():

@@ -10,6 +10,7 @@ python-dotenv
 # LLM / RAG
 langchain
 langchain-openai
+langchain-google-genai
 langchain-postgres
 langchain-community
 pypdf
