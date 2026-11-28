@@ -1,0 +1,21 @@
+# API
+fastapi
+uvicorn[standard]
+python-multipart
+pydantic
+sqlalchemy
+psycopg[binary]
+python-dotenv
+
+# LLM / RAG
+langchain
+langchain-openai
+langchain-postgres
+langchain-community
+pypdf
+docx2txt
+python-pptx
+
+# Frontend
+streamlit
+requests
