@@ -29,9 +29,15 @@ class Document(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     filename: Mapped[str] = mapped_column(String(255))
+    subject: Mapped[str] = mapped_column(String(100), default="General", server_default="General")
     num_chunks: Mapped[int] = mapped_column(Integer, default=0)
     uploaded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
+    )
+
+    # Deleting a document deletes its quizzes (and, through them, questions and attempts)
+    quizzes: Mapped[list["Quiz"]] = relationship(
+        back_populates="document", cascade="all, delete-orphan"
     )
 
 
@@ -46,6 +52,7 @@ class Quiz(Base):
         DateTime(timezone=True), server_default=func.now()
     )
 
+    document: Mapped["Document"] = relationship(back_populates="quizzes")
     questions: Mapped[list["Question"]] = relationship(
         back_populates="quiz", order_by="Question.id", cascade="all, delete-orphan"
     )
@@ -64,6 +71,7 @@ class Question(Base):
     topic: Mapped[str] = mapped_column(String(255))
 
     quiz: Mapped["Quiz"] = relationship(back_populates="questions")
+    attempts: Mapped[list["Attempt"]] = relationship(cascade="all, delete-orphan")
 
 
 class Attempt(Base):
@@ -80,10 +88,16 @@ class Attempt(Base):
 
 
 def init_db():
-    """Enable pgvector and create any missing tables."""
+    """Enable pgvector, create missing tables and add columns introduced later."""
     with engine.begin() as conn:
         conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
     Base.metadata.create_all(engine)
+    with engine.begin() as conn:
+        # create_all() never changes existing tables, so new columns are added here
+        conn.execute(text(
+            "ALTER TABLE documents "
+            "ADD COLUMN IF NOT EXISTS subject VARCHAR(100) NOT NULL DEFAULT 'General'"
+        ))
 
 
 def get_pgvector_version():

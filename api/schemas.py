@@ -11,12 +11,24 @@ class DocumentOut(BaseModel):
 
     id: int
     filename: str
+    subject: str
     num_chunks: int
     uploaded_at: datetime
 
 
 class PathRequest(BaseModel):
     path: str
+    subject: str = "General"
+
+
+class DocumentUpdate(BaseModel):
+    subject: str = Field(min_length=1, max_length=100)
+
+
+class DeleteResult(BaseModel):
+    document_id: int
+    chunks_deleted: int
+    quizzes_deleted: int
 
 
 class ChatRequest(BaseModel):

@@ -4,15 +4,16 @@ import shutil
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
-from sqlalchemy import select, text
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from sqlalchemy import func, select, text
 
 from api.db import Attempt, Document, Question, Quiz, SessionLocal, get_pgvector_version, init_db
 from api.quiz import generate_questions
-from api.rag import SUPPORTED_TYPES, answer_question, index_file
+from api.rag import SUPPORTED_TYPES, answer_question, delete_document_chunks, index_file
 from api.schemas import (
-    ChatRequest, ChatResponse, DocumentOut, PathRequest, QuestionOut, QuestionResult,
-    QuizOut, QuizRequest, Source, SubmitRequest, SubmitResult, TopicStat,
+    ChatRequest, ChatResponse, DeleteResult, DocumentOut, DocumentUpdate, PathRequest,
+    QuestionOut, QuestionResult, QuizOut, QuizRequest, Source, SubmitRequest, SubmitResult,
+    TopicStat,
 )
 
 UPLOAD_DIR = Path("uploads")
@@ -25,7 +26,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="StudyBuddy AI API", version="0.3.0", lifespan=lifespan)
+app = FastAPI(title="StudyBuddy AI API", version="0.4.0", lifespan=lifespan)
 
 
 # ---------- Helpers ----------
@@ -34,6 +35,11 @@ def check_file_type(filename: str):
     """Reject files we can't read."""
     if Path(filename).suffix.lower() not in SUPPORTED_TYPES:
         raise HTTPException(400, f"Only {', '.join(sorted(SUPPORTED_TYPES))} files are supported")
+
+
+def clean_subject(subject: str | None) -> str:
+    """Trimmed subject name, or 'General' if empty."""
+    return (subject or "").strip()[:100] or "General"
 
 
 def raise_ai_error(exc: Exception):
@@ -47,10 +53,10 @@ def raise_ai_error(exc: Exception):
     raise HTTPException(502, f"AI service error: {message[:300]}")
 
 
-def register_and_index(path: Path, filename: str) -> DocumentOut:
+def register_and_index(path: Path, filename: str, subject: str) -> DocumentOut:
     """Create a documents row, index the file, and save the chunk count."""
     with SessionLocal() as session:
-        doc = Document(filename=filename)
+        doc = Document(filename=filename, subject=clean_subject(subject))
         session.add(doc)
         session.commit()  # commit first so the row gets an id
 
@@ -106,14 +112,14 @@ def health():
 # ---------- Documents ----------
 
 @app.post("/documents", response_model=DocumentOut)
-def upload_document(file: UploadFile = File(...)):
-    """Upload a PDF, DOCX or PPTX file and index it."""
+def upload_document(file: UploadFile = File(...), subject: str = Form("General")):
+    """Upload a PDF, DOCX or PPTX file under a subject and index it."""
     check_file_type(file.filename)
     safe_name = Path(file.filename).name  # strip any folder parts from the name
     dest = UPLOAD_DIR / safe_name
     with dest.open("wb") as out:
         shutil.copyfileobj(file.file, out)
-    return register_and_index(dest, safe_name)
+    return register_and_index(dest, safe_name, subject)
 
 
 @app.post("/documents/from-path", response_model=DocumentOut)
@@ -123,7 +129,7 @@ def index_from_path(req: PathRequest):
     if not path.is_file():
         raise HTTPException(404, f"File not found: {req.path}")
     check_file_type(path.name)
-    return register_and_index(path, path.name)
+    return register_and_index(path, path.name, req.subject)
 
 
 @app.get("/documents", response_model=list[DocumentOut])
@@ -132,6 +138,46 @@ def list_documents():
     with SessionLocal() as session:
         docs = session.scalars(select(Document).order_by(Document.uploaded_at.desc())).all()
         return [DocumentOut.model_validate(d) for d in docs]
+
+
+@app.patch("/documents/{document_id}", response_model=DocumentOut)
+def update_document(document_id: int, req: DocumentUpdate):
+    """Move a document to another subject."""
+    with SessionLocal() as session:
+        doc = session.get(Document, document_id)
+        if doc is None:
+            raise HTTPException(404, f"Document {document_id} not found")
+        doc.subject = clean_subject(req.subject)
+        session.commit()
+        session.refresh(doc)
+        return DocumentOut.model_validate(doc)
+
+
+@app.delete("/documents/{document_id}", response_model=DeleteResult)
+def delete_document(document_id: int):
+    """Delete a document with its chunks, quizzes, answers and uploaded file."""
+    with SessionLocal() as session:
+        doc = session.get(Document, document_id)
+        if doc is None:
+            raise HTTPException(404, f"Document {document_id} not found")
+
+        filename = doc.filename
+        quizzes_deleted = len(doc.quizzes)
+        chunks_deleted = delete_document_chunks(session, document_id)
+        session.delete(doc)  # cascades to quizzes, questions and attempts
+        session.commit()     # chunks and rows are removed together, or not at all
+
+        same_name_left = session.scalar(
+            select(func.count()).select_from(Document).where(Document.filename == filename)
+        )
+
+    # Remove the stored copy only if no other document still uses that filename
+    if same_name_left == 0:
+        (UPLOAD_DIR / filename).unlink(missing_ok=True)
+
+    return DeleteResult(
+        document_id=document_id, chunks_deleted=chunks_deleted, quizzes_deleted=quizzes_deleted
+    )
 
 
 # ---------- Chat ----------

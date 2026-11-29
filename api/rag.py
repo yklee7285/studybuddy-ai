@@ -11,6 +11,9 @@ from pptx import Presentation
 
 from api.db import DATABASE_URL
 
+from sqlalchemy import text as sql_text
+from sqlalchemy.orm import Session
+
 SUPPORTED_TYPES = {".pdf", ".docx", ".pptx"}
 
 # Choose the LLM provider from .env: "gemini" (free tier) or "openai"
@@ -97,6 +100,13 @@ def index_file(path: Path, document_id: int, filename: str) -> int:
         vector_store.add_documents(chunks)  # embeds + inserts into pgvector
     return len(chunks)
 
+def delete_document_chunks(session: Session, document_id: int) -> int:
+    """Delete every stored chunk of one document, inside the caller's transaction."""
+    result = session.execute(
+        sql_text("DELETE FROM langchain_pg_embedding WHERE cmetadata ->> 'document_id' = :doc_id"),
+        {"doc_id": str(document_id)},
+    )
+    return result.rowcount
 
 # ---------- Answering ----------
 
