@@ -38,9 +38,11 @@ else:
     )
 
 # One collection per provider: vectors from different embedding models can't be mixed
+COLLECTION_NAME = f"study_notes_{PROVIDER}"
+
 vector_store = PGVector(
     embeddings=embeddings,
-    collection_name=f"study_notes_{PROVIDER}",
+    collection_name=COLLECTION_NAME,
     connection=DATABASE_URL,
     use_jsonb=True,  # store metadata as JSONB so we can filter on it
 )

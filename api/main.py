@@ -5,11 +5,15 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
-from sqlalchemy import select
+from sqlalchemy import select, text
 
-from api.db import Document, SessionLocal, get_pgvector_version, init_db
+from api.db import Attempt, Document, Question, Quiz, SessionLocal, get_pgvector_version, init_db
+from api.quiz import generate_questions
 from api.rag import SUPPORTED_TYPES, answer_question, index_file
-from api.schemas import ChatRequest, ChatResponse, DocumentOut, PathRequest, Source
+from api.schemas import (
+    ChatRequest, ChatResponse, DocumentOut, PathRequest, QuestionOut, QuestionResult,
+    QuizOut, QuizRequest, Source, SubmitRequest, SubmitResult, TopicStat,
+)
 
 UPLOAD_DIR = Path("uploads")
 UPLOAD_DIR.mkdir(exist_ok=True)
@@ -21,7 +25,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="StudyBuddy AI API", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="StudyBuddy AI API", version="0.3.0", lifespan=lifespan)
 
 
 # ---------- Helpers ----------
@@ -66,7 +70,19 @@ def register_and_index(path: Path, filename: str) -> DocumentOut:
         return DocumentOut.model_validate(doc)
 
 
-# ---------- Endpoints ----------
+def to_quiz_out(quiz: Quiz) -> QuizOut:
+    """Build the student-facing quiz (no correct answers)."""
+    return QuizOut(
+        quiz_id=quiz.id,
+        document_id=quiz.document_id,
+        questions=[
+            QuestionOut(id=q.id, question=q.question, options=q.options, topic=q.topic)
+            for q in quiz.questions
+        ],
+    )
+
+
+# ---------- Health ----------
 
 @app.get("/health")
 def health():
@@ -86,6 +102,8 @@ def health():
         "llm_key_set": key_set,
     }
 
+
+# ---------- Documents ----------
 
 @app.post("/documents", response_model=DocumentOut)
 def upload_document(file: UploadFile = File(...)):
@@ -116,6 +134,8 @@ def list_documents():
         return [DocumentOut.model_validate(d) for d in docs]
 
 
+# ---------- Chat ----------
+
 @app.post("/chat", response_model=ChatResponse)
 def chat(req: ChatRequest):
     """Answer a question using only the uploaded notes."""
@@ -133,3 +153,109 @@ def chat(req: ChatRequest):
         for c in chunks
     ]
     return ChatResponse(answer=answer, sources=sources)
+
+
+# ---------- Quizzes ----------
+
+@app.post("/quizzes", response_model=QuizOut)
+def create_quiz(req: QuizRequest):
+    """Generate a multiple-choice quiz from one document."""
+    with SessionLocal() as session:
+        if session.get(Document, req.document_id) is None:
+            raise HTTPException(404, f"Document {req.document_id} not found")
+
+    try:
+        generated = generate_questions(req.document_id, req.num_questions, req.topic)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    except Exception as exc:
+        raise_ai_error(exc)
+
+    with SessionLocal() as session:
+        quiz = Quiz(document_id=req.document_id, topic=req.topic)
+        quiz.questions = [
+            Question(
+                question=g.question,
+                options=g.options,
+                correct_index=g.correct_index,
+                explanation=g.explanation,
+                topic=g.topic,
+            )
+            for g in generated
+        ]
+        session.add(quiz)  # cascade saves the questions too
+        session.commit()
+        session.refresh(quiz)
+        return to_quiz_out(quiz)
+
+
+@app.get("/quizzes/{quiz_id}", response_model=QuizOut)
+def get_quiz(quiz_id: int):
+    """Fetch an existing quiz (questions only, no answers)."""
+    with SessionLocal() as session:
+        quiz = session.get(Quiz, quiz_id)
+        if quiz is None:
+            raise HTTPException(404, f"Quiz {quiz_id} not found")
+        return to_quiz_out(quiz)
+
+
+@app.post("/quizzes/{quiz_id}/submit", response_model=SubmitResult)
+def submit_quiz(quiz_id: int, req: SubmitRequest):
+    """Grade answers, save each attempt, and return the score with explanations."""
+    with SessionLocal() as session:
+        quiz = session.get(Quiz, quiz_id)
+        if quiz is None:
+            raise HTTPException(404, f"Quiz {quiz_id} not found")
+        if len(req.answers) != len(quiz.questions):
+            raise HTTPException(
+                400, f"Expected {len(quiz.questions)} answers, got {len(req.answers)}"
+            )
+
+        results = []
+        for q, chosen in zip(quiz.questions, req.answers):
+            is_correct = chosen == q.correct_index  # plain code grading, no AI needed
+            session.add(Attempt(question_id=q.id, chosen_index=chosen, is_correct=is_correct))
+            results.append(
+                QuestionResult(
+                    question_id=q.id,
+                    question=q.question,
+                    options=q.options,
+                    chosen_index=chosen,
+                    correct_index=q.correct_index,
+                    is_correct=is_correct,
+                    explanation=q.explanation,
+                    topic=q.topic,
+                )
+            )
+        session.commit()
+
+    score = sum(r.is_correct for r in results)
+    return SubmitResult(quiz_id=quiz_id, score=score, total=len(results), results=results)
+
+
+# ---------- Progress ----------
+
+@app.get("/progress", response_model=list[TopicStat])
+def progress():
+    """Accuracy per topic across all attempts, weakest first."""
+    sql = text("""
+        SELECT q.topic,
+               COUNT(*) AS answered,
+               SUM(CASE WHEN a.is_correct THEN 1 ELSE 0 END) AS correct
+        FROM attempts a
+        JOIN questions q ON q.id = a.question_id
+        GROUP BY q.topic
+    """)
+    with SessionLocal() as session:
+        rows = session.execute(sql).all()
+
+    stats = [
+        TopicStat(
+            topic=r.topic,
+            answered=r.answered,
+            correct=r.correct,
+            accuracy=round(r.correct / r.answered, 2),
+        )
+        for r in rows
+    ]
+    return sorted(stats, key=lambda s: (s.accuracy, -s.answered))  # weakest first
