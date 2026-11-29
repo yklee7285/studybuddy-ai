@@ -1,0 +1,17 @@
+[
+  {"question": "What kind of model is a decision tree?", "filename": "16 Decision Tree - handout.pdf", "pages": [4]},
+  {"question": "What do we call the end nodes of the tree that hold the final outcome?", "filename": "16 Decision Tree - handout.pdf", "pages": [5, 6, 7, 8, 9, 10, 11, 12]},
+  {"question": "What does it mean to train a decision tree in machine learning?", "filename": "16 Decision Tree - handout.pdf", "pages": [13]},
+  {"question": "Which algorithm can build both classification trees and regression trees?", "filename": "16 Decision Tree - handout.pdf", "pages": [15]},
+  {"question": "How does CART choose which attribute becomes a decision node, and what makes a node pure?", "filename": "16 Decision Tree - handout.pdf", "pages": [16]},
+  {"question": "What does Gini impurity measure and what is its formula?", "filename": "16 Decision Tree - handout.pdf", "pages": [17]},
+  {"question": "Why was Outlook chosen as the first split in the play tennis example?", "filename": "16 Decision Tree - handout.pdf", "pages": [20, 24]},
+  {"question": "What weighted Gini impurity do we get when splitting the tennis data on Humidity?", "filename": "16 Decision Tree - handout.pdf", "pages": [22, 24]},
+  {"question": "On sunny days, which attribute separates the play tennis classes perfectly?", "filename": "16 Decision Tree - handout.pdf", "pages": [27]},
+  {"question": "How is a split made when an attribute has continuous numeric values?", "filename": "16 Decision Tree - handout.pdf", "pages": [28]},
+  {"question": "What options are there for picking the threshold of a numeric attribute?", "filename": "16 Decision Tree - handout.pdf", "pages": [35]},
+  {"question": "What measure replaces Gini impurity when the target value is a continuous number?", "filename": "16 Decision Tree - handout.pdf", "pages": [49]},
+  {"question": "Why is a split with lower variance considered more effective?", "filename": "16 Decision Tree - handout.pdf", "pages": [55]},
+  {"question": "When does a decision tree tend to overfit?", "filename": "16 Decision Tree - handout.pdf", "pages": [56]},
+  {"question": "What are the steps for pruning a tree?", "filename": "16 Decision Tree - handout.pdf", "pages": [57]}
+]
